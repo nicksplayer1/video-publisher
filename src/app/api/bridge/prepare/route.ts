@@ -14,14 +14,26 @@ function secureMatch(received: string, expected: string): boolean {
 }
 
 export async function POST(req: Request) {
-  const secret = process.env.BRIDGE_UPLOAD_SECRET;
-  if (!secret || secret.length < 32) {
-    return NextResponse.json({ ok: false, error: "BRIDGE_UPLOAD_SECRET ausente ou muito curto" }, { status: 503 });
+  // V11.1.1 — Diagnóstico de autenticação sem registrar credenciais.
+  const raw = process.env.BRIDGE_UPLOAD_SECRET ?? "";
+  const secret = raw.trim();
+  if (secret.length < 32) {
+    console.error("[bridge-v1111] CONFIG_INVALIDA");
+    return NextResponse.json({ ok: false, error: "Serviço indisponível" }, { status: 503 });
   }
+  if (secret !== raw) console.warn("[bridge-v1111] ESPACOS_EXTERNOS_REMOVIDOS");
 
   const auth = req.headers.get("authorization") ?? "";
-  const provided = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+  const provided = /^Bearer +(\S+)$/i.exec(auth)?.[1] ?? "";
   if (!secureMatch(provided, secret)) {
+    let motivo = "CHAVES_DIFERENTES";
+    if (!auth) motivo = "SEM_AUTHORIZATION";
+    else if (!provided) motivo = "BEARER_INVALIDO";
+    else if (provided.length !== secret.length) motivo = "TAMANHOS_DIFERENTES";
+    console.warn("[bridge-v1111]", motivo, {
+      servidorFormato64: /^[A-Za-z0-9_-]{64}$/.test(secret),
+      clienteFormato64: /^[A-Za-z0-9_-]{64}$/.test(provided),
+    });
     return NextResponse.json({ ok: false, error: "Não autorizado" }, { status: 401 });
   }
 
@@ -31,6 +43,9 @@ export async function POST(req: Request) {
 
   if (!body || typeof body !== "object") {
     return NextResponse.json({ ok: false, error: "Parâmetros ausentes" }, { status: 400 });
+  }
+  if ("checkOnly" in body && body.checkOnly === true) {
+    return NextResponse.json({ ok: true, authenticated: true });
   }
   const { filename, size } = body as { filename?: unknown; size?: unknown };
   if (typeof filename !== "string" || !/^[\w .()\-]{1,150}\.mp4$/i.test(filename)) {
@@ -44,7 +59,7 @@ export async function POST(req: Request) {
   const path = `bridge/${date}/${randomUUID()}.mp4`;
   const { data, error } = await supabaseAdmin.storage.from("videos").createSignedUploadUrl(path, { upsert: false });
   if (error || !data?.signedUrl) {
-    return NextResponse.json({ ok: false, error: error?.message ?? "Não foi possível preparar o envio" }, { status: 500 });
+    return NextResponse.json({ ok: false, error: "Não foi possível preparar o envio" }, { status: 500 });
   }
 
   return NextResponse.json({
