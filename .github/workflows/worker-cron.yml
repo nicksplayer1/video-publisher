@@ -1,17 +1,36 @@
 name: Worker Cron
-
 on:
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
-
+permissions: {}
+concurrency:
+  group: video-worker-116
+  cancel-in-progress: false
 jobs:
   run-worker:
     runs-on: ubuntu-latest
+    timeout-minutes: 6
     steps:
       - name: Call worker endpoint
+        env:
+          URL: ${{ secrets.WORKER_URL }}
+          KEY: ${{ secrets.WORKER_SECRET }}
         run: |
-          echo "Calling: ${{ secrets.WORKER_URL }}"
-          curl -i -sS -X POST \
-            -H "x-worker-secret: ${{ secrets.WORKER_SECRET }}" \
-            "${{ secrets.WORKER_URL }}"
+          set -euo pipefail
+          test -n "$KEY"
+          curl --proto '=https' --max-time 180 -fsS -X POST -H "x-worker-secret: $KEY" "$URL" |
+            jq -ce 'select(.ok == true and (.ran|type) == "number") | {ok,ran}'
+      - name: YouTube privado V11.6
+        if: ${{ !cancelled() }}
+        env:
+          KEY: ${{ secrets.WORKER_SECRET }}
+          URL: ${{ secrets.WORKER_URL }}
+        run: |
+          set -euo pipefail
+          test -n "$KEY"
+          base="${URL%%\?*}"
+          base="${base%/}"
+          [[ "$base" == https://*/api/worker/run ]]
+          curl --proto '=https' --max-time 75 -fsS -X POST -H "x-worker-secret: $KEY" "${base%/api/worker/run}/api/bridge/pilot116" |
+            jq -ce 'select(.ok == true and (.ran|type) == "number") | {ok,ran,state}'
