@@ -438,13 +438,15 @@ export async function POST(req: Request) {
     const platform = String(t.platform);
 
     try {
-      const { error: lockErr } = await supabaseAdmin
+      const { data: claimed, error: lockErr } = await supabaseAdmin
         .from("post_targets")
         .update({ status: "processing", error: null })
         .eq("id", t.id)
-        .eq("status", "queued");
+        .eq("status", "queued")
+        .select("id")
+        .maybeSingle();
 
-      if (lockErr) continue;
+      if (lockErr || !claimed) continue;
 
       const caption = (post.caption ?? "").trim();
 
@@ -568,4 +570,12 @@ export async function POST(req: Request) {
       finalizedPosts: Array.from(new Set(touchedPostIds)).length,
     },
   });
+}
+
+// V11.7 - verificar o acesso sem processar nenhuma fila.
+export async function GET(req: Request) {
+  const key = process.env.WORKER_SECRET;
+  if (!key || req.headers.get("x-worker-secret") !== key) return unauthorized();
+  return NextResponse.json({ok:true,probe:"vp117",ran:0},
+    {headers:{"Cache-Control":"private, no-store"}});
 }
